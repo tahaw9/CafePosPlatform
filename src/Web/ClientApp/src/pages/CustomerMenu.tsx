@@ -1,5 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { useParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import Sidebar from '../components/Customer/Sidebar';
 import MenuCard from '../components/Customer/MenuCard';
 import ItemModal from '../components/Customer/ItemModal';
@@ -7,16 +6,32 @@ import CartButton from '../components/Customer/CartButton';
 import CartModal from '../components/Customer/CartModal';
 import CallWaiterFAB from '../components/Customer/CallWaiterFAB';
 import CategoryHero from '../components/Customer/CategoryHero';
+import { useCurrentTable } from '../components/Customer/TableGate';
 import { useMenuStore, MenuItem } from '../store/useMenuStore';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { getImageUrl } from '../lib/api';
-import { Coffee, Search, X } from 'lucide-react';
+import { Coffee, RefreshCw, Search, WifiOff, X } from 'lucide-react';
 
 import DeveloperBadge from '../components/Customer/DeveloperBadge';
 
+function normalizePersian(text: string): string {
+  return text
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/آ/g, 'ا')
+    .trim()
+    .toLowerCase();
+}
+
 export default function CustomerMenu() {
-  const { tableId } = useParams();
-  const { categories, items, fetchMenu, isLoading } = useMenuStore();
+  const table = useCurrentTable();
+  const categories = useMenuStore((s) => s.categories);
+  const items = useMenuStore((s) => s.items);
+  const isLoading = useMenuStore((s) => s.isLoading);
+  const hasLoaded = useMenuStore((s) => s.hasLoaded);
+  const error = useMenuStore((s) => s.error);
+  const fetchMenu = useMenuStore((s) => s.fetchMenu);
+
   const [activeCategoryId, setActiveCategoryId] = useState<string>('coffee');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
@@ -24,8 +39,12 @@ export default function CustomerMenu() {
   const scrollContainerRef = React.useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetchMenu();
-  }, [fetchMenu]);
+    if (!hasLoaded && !isLoading && !error) {
+      void fetchMenu();
+    }
+  }, [hasLoaded, isLoading, error, fetchMenu]);
+
+  const showLoading = isLoading || (!hasLoaded && !error);
 
   useEffect(() => {
     if (categories.length > 0) {
@@ -44,13 +63,9 @@ export default function CustomerMenu() {
     setSearchQuery('');
   }, [activeCategoryId]);
 
-  const normalizePersian = (text: string) =>
-    text
-      .replace(/ي/g, 'ی')
-      .replace(/ك/g, 'ک')
-      .replace(/آ/g, 'ا')
-      .trim()
-      .toLowerCase();
+  const handleSelectItem = useCallback((item: MenuItem) => {
+    setSelectedItem(item);
+  }, []);
 
   const activeCategoryName = categories.find(c => c.id === activeCategoryId)?.name || '';
   const categoryItems = useMemo(
@@ -73,21 +88,29 @@ export default function CustomerMenu() {
         categories={categories} 
         activeCategoryId={activeCategoryId} 
         onSelectCategory={setActiveCategoryId} 
-        isLoading={isLoading}
+        isLoading={showLoading}
       />
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
+        {/* Active Table Number Badge */}
+        <div
+          aria-label={`شماره میز ${table.tableNumber}`}
+          className="absolute top-3.5 left-4 z-20 px-3 py-1 rounded-full bg-[#0a221b]/80 backdrop-blur-md border border-cafe-accent/30 text-cafe-text text-xs font-bold shadow-md select-none"
+        >
+          میز {table.tableNumber.toLocaleString('fa-IR')}
+        </div>
+
         {/* Header / Hero Section with Strict Containment & Decoupled Stacking */}
         <CategoryHero
           categoryId={activeCategoryId}
           categoryName={activeCategoryName}
           imageUrl={getImageUrl(categoryItems[0]?.image)}
-          isLoading={isLoading}
+          isLoading={showLoading}
         />
 
         {/* In-Category Search Bar */}
-        {!isLoading && categoryItems.length > 0 && (
+        {!showLoading && !error && categoryItems.length > 0 && (
           <div className="shrink-0 px-6 pr-10 pt-3 pb-1">
             <div className="relative flex items-center">
               <Search size={17} className="absolute right-3.5 text-[#8fa8a4] pointer-events-none" />
@@ -114,7 +137,7 @@ export default function CustomerMenu() {
 
         {/* Scrollable Items Container */}
         <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto px-6 pr-10 pb-44 pt-4 scroll-smooth hide-scrollbar overscroll-contain relative z-0">
-          {isLoading ? (
+          {showLoading ? (
             // Shimmer Card Skeletons
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {Array.from({ length: 4 }).map((_, i) => (
@@ -131,6 +154,25 @@ export default function CustomerMenu() {
                   </div>
                 </div>
               ))}
+            </div>
+          ) : error ? (
+            // Network / API Error State with Retry
+            <div className="flex flex-col items-center justify-center py-16 text-center px-4">
+              <div className="w-20 h-20 rounded-full bg-[#164237]/60 border border-red-400/30 flex items-center justify-center mb-4 shadow-inner">
+                <WifiOff size={34} strokeWidth={1.5} className="text-red-400" aria-hidden="true" />
+              </div>
+              <h3 className="text-lg font-bold text-cafe-text mb-1">خطا در دریافت منو</h3>
+              <p className="text-sm text-[#8fa8a4] max-w-xs mb-6 leading-relaxed">
+                {error}
+              </p>
+              <button
+                type="button"
+                onClick={() => void fetchMenu()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-cafe-text text-[#0f3229] hover:opacity-95 rounded-xl text-sm font-bold transition-all active:scale-95 shadow-md cursor-pointer"
+              >
+                <RefreshCw size={16} />
+                <span>تلاش مجدد</span>
+              </button>
             </div>
           ) : categoryItems.length === 0 ? (
             // Empty Category State
@@ -182,7 +224,7 @@ export default function CustomerMenu() {
               className="grid grid-cols-1 sm:grid-cols-2 gap-4"
             >
               {displayedItems.map((item) => (
-                <MenuCard key={item.id} item={item} onClick={setSelectedItem} />
+                <MenuCard key={item.id} item={item} onClick={handleSelectItem} />
               ))}
             </motion.div>
           )}
@@ -194,10 +236,10 @@ export default function CustomerMenu() {
 
       {/* Overlays */}
       <ItemModal item={selectedItem} onClose={() => setSelectedItem(null)} />
-      <CartModal isOpen={isCartOpen} onClose={() => setIsCartOpen(false)} tableId={tableId} />
+      <CartModal isOpen={isCartOpen} onClose={() => setIsCartOpen(false)} />
       
       {/* Floating Action Buttons */}
-      <CallWaiterFAB tableId={tableId} />
+      <CallWaiterFAB />
       <CartButton onClick={() => setIsCartOpen(true)} />
       
       {/* Developer Signature */}

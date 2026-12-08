@@ -15,7 +15,12 @@ import {
 } from 'lucide-react';
 import '../../sidebar.css';
 
-function Blender({ size = 28, strokeWidth = 1.5, ...props }: any) {
+interface BlenderProps extends React.SVGProps<SVGSVGElement> {
+  size?: number;
+  strokeWidth?: number;
+}
+
+function Blender({ size = 28, strokeWidth = 1.5, ...props }: BlenderProps) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -102,8 +107,18 @@ export default function Sidebar({ categories, activeCategoryId, onSelectCategory
                   <div 
                     key={category.id}
                     ref={(el) => { itemRefs.current[category.id] = el; }}
-                    className="relative w-full flex justify-center py-5 cursor-pointer group shrink-0"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={category.name}
+                    aria-pressed={isActive}
+                    className="relative w-full flex justify-center py-5 cursor-pointer group shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-cafe-accent rounded-xl"
                     onClick={() => onSelectCategory(category.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectCategory(category.id);
+                      }
+                    }}
                   >
                     {/* Active Scalloped Background */}
                     {isActive && (

@@ -1,9 +1,9 @@
 import React, { useEffect, useState, useRef } from 'react';
 import * as Toast from '@radix-ui/react-toast';
-import { HubConnectionBuilder, HubConnection, LogLevel } from '@microsoft/signalr';
+import type { HubConnection } from '@microsoft/signalr';
 import { Bell, Coffee, X } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
-import api from '../../lib/api';
+import { createAuthenticatedHubConnection } from '../../lib/cafeHub';
 import { useOrderStore } from '../../store/useOrderStore';
 
 interface ToastData {
@@ -91,22 +91,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
-    // Determine the SignalR URL by extracting the origin from our configured axios instance
-    // api.defaults.baseURL might be "http://localhost:5000/api", we want "http://localhost:5000"
-    const baseURL = api.defaults.baseURL || '';
-    const backendOrigin = baseURL.endsWith('/api') ? baseURL.slice(0, -4) : baseURL;
-    const signalRUrl = `${backendOrigin}/hubs/cafeHub`;
-
-    console.log("Admin connecting to SignalR at:", signalRUrl);
-
-    const newConnection = new HubConnectionBuilder()
-      .withUrl(signalRUrl, {
-        accessTokenFactory: () => token || '',
-      })
-      .configureLogging(LogLevel.Information)
-      .withAutomaticReconnect()
-      .build();
-
+    const newConnection = createAuthenticatedHubConnection(() => token || '');
     setConnection(newConnection);
   }, [token]);
 
@@ -114,14 +99,14 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     if (connection) {
       connection.start()
         .then(() => {
-          console.log('Connected to SignalR cafeHub');
-
           connection.on('ReceiveNewOrder', handleNewOrder);
           connection.on('WaiterCalled', handleWaiterCall);
         })
-        .catch(e => console.log('SignalR disabled or unreachable purely in preview mode.'));
+        .catch(() => console.log('SignalR disabled or unreachable purely in preview mode.'));
 
       return () => {
+        connection.off('ReceiveNewOrder', handleNewOrder);
+        connection.off('WaiterCalled', handleWaiterCall);
         connection.stop();
       };
     }

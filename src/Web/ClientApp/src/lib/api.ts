@@ -1,5 +1,29 @@
-import axios from 'axios';
+import axios, { isAxiosError } from 'axios';
 import { useAuthStore } from '../store/useAuthStore';
+
+interface ProblemDetails {
+  title?: string;
+  detail?: string;
+}
+
+export function extractErrorMessage(
+  error: unknown,
+  fallback: string,
+  options?: { includeGenericMessage?: boolean }
+): string {
+  if (isAxiosError<ProblemDetails>(error)) {
+    const detail = error.response?.data?.detail;
+    const title = error.response?.data?.title;
+    if (detail) return detail;
+    if (title) return title;
+    if (options?.includeGenericMessage && error.message) return error.message;
+    return fallback;
+  }
+  if (options?.includeGenericMessage && error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
 
 // Resolve the API base URL:
 // 1. VITE_API_URL — explicit override (e.g. "http://localhost:5000/api")
@@ -7,7 +31,7 @@ import { useAuthStore } from '../store/useAuthStore';
 //    These contain the raw origin (e.g. "http://localhost:5234"), so we append "/api".
 // 3. Fallback to "/api" (same-origin, e.g. when the SPA is served by the backend).
 function resolveApiBaseUrl(): string {
-  const env = (import.meta as any).env;
+  const env = import.meta.env;
 
   // Explicit full URL takes highest priority
   if (env.VITE_API_URL) return env.VITE_API_URL;
@@ -23,7 +47,7 @@ export function getImageUrl(path: string | null | undefined): string {
   if (!path) return '';
   if (path.startsWith('http') || path.startsWith('data:') || path.startsWith('blob:')) return path;
   
-  const env = (import.meta as any).env;
+  const env = import.meta.env;
   let baseUrl = '';
   
   if (env.VITE_API_URL) {
@@ -38,6 +62,7 @@ export function getImageUrl(path: string | null | undefined): string {
 
 const api = axios.create({
   baseURL: resolveApiBaseUrl(),
+  timeout: 10000,
 });
 
 api.interceptors.request.use(

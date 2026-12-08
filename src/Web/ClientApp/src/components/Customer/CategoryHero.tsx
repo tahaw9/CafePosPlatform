@@ -8,9 +8,9 @@ interface CategoryHeroProps {
   isLoading?: boolean;
 }
 
-const DEFAULT_CATEGORY_IMAGE = 'https://images.unsplash.com/photo-1497935586351-b67a49e012bf?w=800&q=80';
+const DEFAULT_CATEGORY_IMAGE = '/menu-placeholder.svg';
 
-export default function CategoryHero({
+const CategoryHero = React.memo(function CategoryHero({
   categoryId,
   categoryName,
   imageUrl,
@@ -37,7 +37,12 @@ export default function CategoryHero({
                 src={targetImage}
                 alt=""
                 aria-hidden="true"
+                loading="lazy"
                 decoding="async"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = DEFAULT_CATEGORY_IMAGE;
+                }}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 0.6 }}
                 exit={{ opacity: 0 }}
@@ -69,4 +74,6 @@ export default function CategoryHero({
       )}
     </div>
   );
-}
+});
+
+export default CategoryHero;

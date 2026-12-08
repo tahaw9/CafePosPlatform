@@ -14,6 +14,8 @@ import {
   CategoryDto
 } from '../lib/categoryService';
 import toast from 'react-hot-toast';
+import { extractErrorMessage } from '../lib/api';
+import { useCartStore } from './useCartStore';
 
 export interface ProductVariant {
   id?: string;
@@ -49,6 +51,8 @@ interface MenuState {
   categories: MenuCategory[];
   isSubmitting: boolean;
   isLoading: boolean;
+  hasLoaded: boolean;
+  error: string | null;
   fetchMenu: () => Promise<void>;
   addItem: (item: Omit<MenuItem, 'id'> & { base64Image?: string }) => Promise<void>;
   updateItem: (id: string, item: Partial<Omit<MenuItem, 'id'>> & { base64Image?: string }) => Promise<void>;
@@ -59,52 +63,68 @@ interface MenuState {
   deleteCategory: (id: string) => Promise<void>;
 }
 
+let inFlightFetch: Promise<void> | null = null;
+
 export const useMenuStore = create<MenuState>((set, get) => ({
   items: [],
   categories: [],
   isSubmitting: false,
-  isLoading: true,
+  isLoading: false,
+  hasLoaded: false,
+  error: null,
 
   fetchMenu: async () => {
-    set({ isLoading: true });
-    try {
-      const [backendCategories, backendProducts] = await Promise.all([
-        getCategories(),
-        getProducts()
-      ]);
-
-      const categories: MenuCategory[] = backendCategories
-        .map((c: CategoryDto) => ({
-          id: c.id,
-          name: c.name,
-          icon: c.icon || 'Coffee',
-          displayOrder: c.displayOrder ?? 0,
-          itemCount: c.itemCount ?? 0
-        }))
-        .sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
-
-      const items: MenuItem[] = backendProducts.map(p => ({
-        id: p.id,
-        name: p.name,
-        price: p.price,
-        startingPrice: p.startingPrice,
-        image: p.imageUrl || '',
-        isAvailable: p.isAvailable,
-        category: p.categoryId,
-        description: p.description || undefined,
-        variants: (p.variants || []).sort((a, b) => a.displayOrder - b.displayOrder)
-      }));
-
-      set({ categories, items });
-    } catch (error: any) {
-      const message = error?.response?.data?.detail
-        || error?.response?.data?.title
-        || error?.message
-        || 'خطا در دریافت اطلاعات منو';
-      toast.error(message);
-    } finally {
-      set({ isLoading: false });
+    if (inFlightFetch) {
+      return inFlightFetch;
     }
+
+    set({ isLoading: true, error: null });
+
+    inFlightFetch = (async () => {
+      try {
+        const [backendCategories, backendProducts] = await Promise.all([
+          getCategories(),
+          getProducts()
+        ]);
+
+        const categories: MenuCategory[] = backendCategories
+          .map((c: CategoryDto) => ({
+            id: c.id,
+            name: c.name,
+            icon: c.icon || 'Coffee',
+            displayOrder: c.displayOrder ?? 0,
+            itemCount: c.itemCount ?? 0
+          }))
+          .sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+
+        const items: MenuItem[] = backendProducts.map(p => ({
+          id: p.id,
+          name: p.name,
+          price: p.price,
+          startingPrice: p.startingPrice,
+          image: p.imageUrl || '',
+          isAvailable: p.isAvailable,
+          category: p.categoryId,
+          description: p.description || undefined,
+          variants: (p.variants || []).sort((a, b) => a.displayOrder - b.displayOrder)
+        }));
+
+        set({ categories, items, hasLoaded: true, error: null });
+        useCartStore.getState().reconcile(items);
+      } catch (error: unknown) {
+        const message = extractErrorMessage(
+          error,
+          'خطا در دریافت اطلاعات منو. لطفاً اتصال اینترنت خود را بررسی کرده و دوباره تلاش کنید.'
+        );
+        set({ error: message });
+        toast.error(message);
+      } finally {
+        inFlightFetch = null;
+        set({ isLoading: false });
+      }
+    })();
+
+    return inFlightFetch;
   },
 
   addItem: async (item) => {
@@ -128,11 +148,8 @@ export const useMenuStore = create<MenuState>((set, get) => ({
       });
 
       await get().fetchMenu();
-    } catch (error: any) {
-      const message = error?.response?.data?.detail
-        || error?.response?.data?.title
-        || error?.message
-        || 'خطا در افزودن محصول';
+    } catch (error: unknown) {
+      const message = extractErrorMessage(error, 'خطا در افزودن محصول', { includeGenericMessage: true });
       toast.error(message);
       throw error;
     } finally {
@@ -168,11 +185,8 @@ export const useMenuStore = create<MenuState>((set, get) => ({
       await updateProduct(payload);
 
       await get().fetchMenu();
-    } catch (error: any) {
-      const message = error?.response?.data?.detail
-        || error?.response?.data?.title
-        || error?.message
-        || 'خطا در ویرایش محصول';
+    } catch (error: unknown) {
+      const message = extractErrorMessage(error, 'خطا در ویرایش محصول', { includeGenericMessage: true });
       toast.error(message);
       throw error;
     } finally {
@@ -196,11 +210,8 @@ export const useMenuStore = create<MenuState>((set, get) => ({
             )
           : state.categories
       }));
-    } catch (error: any) {
-      const message = error?.response?.data?.detail
-        || error?.response?.data?.title
-        || error?.message
-        || 'خطا در حذف محصول';
+    } catch (error: unknown) {
+      const message = extractErrorMessage(error, 'خطا در حذف محصول', { includeGenericMessage: true });
       toast.error(message);
       throw error;
     } finally {
@@ -217,11 +228,8 @@ export const useMenuStore = create<MenuState>((set, get) => ({
           item.id === id ? { ...item, isAvailable: !item.isAvailable } : item
         ),
       }));
-    } catch (error: any) {
-      const message = error?.response?.data?.detail
-        || error?.response?.data?.title
-        || error?.message
-        || 'خطا در تغییر وضعیت موجودی محصول';
+    } catch (error: unknown) {
+      const message = extractErrorMessage(error, 'خطا در تغییر وضعیت موجودی محصول', { includeGenericMessage: true });
       toast.error(message);
       throw error;
     }
@@ -246,11 +254,8 @@ export const useMenuStore = create<MenuState>((set, get) => ({
           (a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name)
         )
       }));
-    } catch (error: any) {
-      const message = error?.response?.data?.detail
-        || error?.response?.data?.title
-        || error?.message
-        || 'خطا در افزودن دسته‌بندی';
+    } catch (error: unknown) {
+      const message = extractErrorMessage(error, 'خطا در افزودن دسته‌بندی', { includeGenericMessage: true });
       toast.error(message);
       throw error;
     } finally {
@@ -279,11 +284,8 @@ export const useMenuStore = create<MenuState>((set, get) => ({
           )
           .sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name))
       }));
-    } catch (error: any) {
-      const message = error?.response?.data?.detail
-        || error?.response?.data?.title
-        || error?.message
-        || 'خطا در ویرایش دسته‌بندی';
+    } catch (error: unknown) {
+      const message = extractErrorMessage(error, 'خطا در ویرایش دسته‌بندی', { includeGenericMessage: true });
       toast.error(message);
       throw error;
     } finally {
@@ -301,11 +303,8 @@ export const useMenuStore = create<MenuState>((set, get) => ({
       set((state) => ({
         categories: state.categories.filter((c) => c.id !== id)
       }));
-    } catch (error: any) {
-      const message = error?.response?.data?.detail
-        || error?.response?.data?.title
-        || error?.message
-        || 'خطا در حذف دسته‌بندی';
+    } catch (error: unknown) {
+      const message = extractErrorMessage(error, 'خطا در حذف دسته‌بندی', { includeGenericMessage: true });
       toast.error(message);
       throw error;
     } finally {

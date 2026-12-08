@@ -8,8 +8,9 @@ interface CartButtonProps {
 }
 
 export default function CartButton({ onClick }: CartButtonProps) {
-  const items = useCartStore(state => state.items);
-  const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
+  const totalQuantity = useCartStore((state) =>
+    state.items.reduce((sum, item) => sum + item.quantity, 0)
+  );
   const prevQuantityRef = useRef(totalQuantity);
   const [shouldBounce, setShouldBounce] = useState(false);
 

@@ -43,25 +43,35 @@ export default function ItemModal({ item, onClose }: ItemModalProps) {
     }
   }, [item]);
 
-  if (!item) return null;
+  useEffect(() => {
+    if (!item) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [item, onClose]);
 
   // Active unit price: selected variant price or base product price
-  const unitPrice = selectedVariant ? selectedVariant.price : item.price;
+  const unitPrice = selectedVariant ? selectedVariant.price : (item?.price ?? 0);
   const totalPrice = unitPrice * quantity;
 
   // Cannot add if item has variants but no available variant is selected
-  const isAddDisabled = hasVariants && !selectedVariant;
+  const isAddDisabled = !item || (hasVariants && !selectedVariant);
 
   const handleAddToCart = () => {
+    if (!item) return;
+
     if (hasVariants && !selectedVariant) {
       toast.error('لطفاً یکی از انواع محصول را انتخاب کنید');
       return;
     }
 
-    const cartItemId = `${item.id}_${selectedVariant?.id || 'default'}`;
-
     addItem({
-      cartItemId,
       menuItemId: item.id,
       productVariantId: selectedVariant?.id,
       variantName: selectedVariant?.name,
@@ -78,34 +88,49 @@ export default function ItemModal({ item, onClose }: ItemModalProps) {
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-4">
-        <motion.div 
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onClick={onClose}
-          className="absolute inset-0 bg-[#0a221b]/80 backdrop-blur-sm"
-        />
-        
-        <motion.div 
-          initial={{ y: '100%', opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          exit={{ y: '100%', opacity: 0 }}
-          transition={{ type: "spring", damping: 25, stiffness: 300 }}
-          className="relative w-full max-w-md bg-[#0f3229] border border-[#8fa8a4]/30 rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden max-h-[90vh] shadow-2xl"
+      {item && (
+        <motion.div
+          key={item.id}
+          className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-4"
         >
-          {/* Mobile Drag Affordance Pill */}
-          <div className="w-12 h-1.5 bg-white/25 rounded-full mx-auto my-2.5 sm:hidden shrink-0" />
+          <motion.div 
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+            className="absolute inset-0 bg-[#0a221b]/80 backdrop-blur-sm"
+          />
+          
+          <motion.div 
+            role="dialog"
+            aria-modal="true"
+            aria-label={item.name}
+            initial={{ y: '100%', opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: '100%', opacity: 0 }}
+            transition={{ type: "spring", damping: 25, stiffness: 300 }}
+            className="relative w-full max-w-md bg-[#0f3229] border border-[#8fa8a4]/30 rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden max-h-[90vh] shadow-2xl"
+          >
+            {/* Mobile Drag Affordance Pill */}
+            <div className="w-12 h-1.5 bg-white/25 rounded-full mx-auto my-2.5 sm:hidden shrink-0" />
 
-          {/* Header Image */}
-          <div className="relative h-44 w-full shrink-0">
-            <img 
-              src={getImageUrl(item.image)} 
-              alt={item.name} 
-              className="w-full h-full object-cover" 
-            />
+            {/* Header Image */}
+            <div className="relative h-44 w-full shrink-0">
+              <img 
+                src={getImageUrl(item.image) || '/menu-placeholder.svg'} 
+                alt={item.name}
+                loading="lazy"
+                decoding="async"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = '/menu-placeholder.svg';
+                }}
+                className="w-full h-full object-cover" 
+              />
             <div className="absolute inset-0 bg-gradient-to-t from-[#0f3229] via-transparent to-black/30" />
             <button 
+              type="button"
+              aria-label="بستن جزئیات محصول"
               onClick={onClose}
               className="absolute top-4 left-4 w-10 h-10 bg-black/40 backdrop-blur-md rounded-full flex items-center justify-center text-white transition-transform active:scale-90 shadow-md"
             >
@@ -208,6 +233,7 @@ export default function ItemModal({ item, onClose }: ItemModalProps) {
               <div className="flex items-center gap-3">
                 <button 
                   type="button"
+                  aria-label="کاهش تعداد"
                   onClick={() => setQuantity(Math.max(1, quantity - 1))}
                   className="w-9 h-9 bg-[#0a221b] text-cafe-item rounded-full flex items-center justify-center active:scale-95 transition-transform"
                 >
@@ -216,6 +242,7 @@ export default function ItemModal({ item, onClose }: ItemModalProps) {
                 <span className="text-cafe-text font-bold text-lg w-6 text-center">{quantity}</span>
                 <button 
                   type="button"
+                  aria-label="افزایش تعداد"
                   onClick={() => setQuantity(quantity + 1)}
                   className="w-9 h-9 bg-[#0a221b] text-cafe-item rounded-full flex items-center justify-center active:scale-95 transition-transform"
                 >
@@ -252,8 +279,9 @@ export default function ItemModal({ item, onClose }: ItemModalProps) {
               <span>{totalPrice.toLocaleString('fa-IR')} تومان</span>
             </button>
           </div>
-        </motion.div>
-      </div>
+            </motion.div>
+          </motion.div>
+      )}
     </AnimatePresence>
   );
 }

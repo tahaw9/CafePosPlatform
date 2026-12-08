@@ -3,12 +3,14 @@ import { Plus, Layers } from 'lucide-react';
 import { MenuItem } from '../../store/useMenuStore';
 import { getImageUrl } from '../../lib/api';
 
+const PLACEHOLDER_IMAGE = '/menu-placeholder.svg';
+
 interface MenuCardProps {
   item: MenuItem;
   onClick: (item: MenuItem) => void;
 }
 
-export default function MenuCard({ item, onClick }: MenuCardProps) {
+const MenuCard = React.memo(function MenuCard({ item, onClick }: MenuCardProps) {
   const hasVariants = Boolean(item.variants && item.variants.length > 0);
   const availableVariants = hasVariants ? item.variants!.filter(v => v.isAvailable) : [];
   
@@ -32,8 +34,14 @@ export default function MenuCard({ item, onClick }: MenuCardProps) {
     >
       <div className="relative h-32 w-full">
         <img 
-          src={getImageUrl(item.image)} 
+          src={getImageUrl(item.image) || PLACEHOLDER_IMAGE} 
           alt={item.name} 
+          loading="lazy"
+          decoding="async"
+          onError={(e) => {
+            e.currentTarget.onerror = null;
+            e.currentTarget.src = PLACEHOLDER_IMAGE;
+          }}
           className="w-full h-full object-cover"
         />
         {!isAvailable && (
@@ -81,4 +89,6 @@ export default function MenuCard({ item, onClick }: MenuCardProps) {
       </div>
     </div>
   );
-}
+});
+
+export default MenuCard;

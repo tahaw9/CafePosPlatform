@@ -1,69 +1,59 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Trash2, Plus, Minus, Loader2, ShoppingBag } from 'lucide-react';
+import { X, Trash2, Plus, Minus, Loader2, ShoppingBag, CheckCircle2, Clock } from 'lucide-react';
+import { isAxiosError } from 'axios';
 import { useCartStore } from '../../store/useCartStore';
 import { useMenuStore } from '../../store/useMenuStore';
 import toast from 'react-hot-toast';
-import { useParams } from 'react-router-dom';
-import { HubConnectionBuilder, HubConnection, LogLevel } from '@microsoft/signalr';
-import api from '../../lib/api';
+import { getHub } from '../../lib/cafeHub';
 import { createOrder } from '../../lib/orderService';
-import { getTables, TableDto } from '../../lib/tableService';
+import { useCurrentTable } from './TableGate';
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+}
 
 interface CartModalProps {
   isOpen: boolean;
   onClose: () => void;
-  tableId?: string;
 }
 
-export default function CartModal({ isOpen, onClose, tableId }: CartModalProps) {
-  const { items, removeItem, updateQuantity, clearCart, totalAmount } = useCartStore();
-  const menuItems = useMenuStore(state => state.items);
-  const { tableId: routeTableId } = useParams();
-  const activeTableId = tableId || routeTableId || '1';
+export default function CartModal({ isOpen, onClose }: CartModalProps) {
+  const items = useCartStore((state) => state.items);
+  const removeItem = useCartStore((state) => state.removeItem);
+  const updateQuantity = useCartStore((state) => state.updateQuantity);
+  const clearCart = useCartStore((state) => state.clearCart);
+  const totalAmount = useCartStore((state) => state.totalAmount);
+  const menuItems = useMenuStore((state) => state.items);
+  const fetchMenu = useMenuStore((state) => state.fetchMenu);
+  const table = useCurrentTable();
 
-  const [connection, setConnection] = useState<HubConnection | null>(null);
-  const [tables, setTables] = useState<TableDto[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submittedOrderId, setSubmittedOrderId] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const idempotencyKeyRef = useRef<string>(generateIdempotencyKey());
 
   useEffect(() => {
-    // Connect to SignalR
-    const baseURL = api.defaults.baseURL || '';
-    const backendOrigin = baseURL.endsWith('/api') ? baseURL.slice(0, -4) : baseURL;
-    const signalRUrl = `${backendOrigin}/hubs/cafeHub`;
+    if (!isOpen) {
+      setSubmittedOrderId(null);
+      return;
+    }
 
-    const newConnection = new HubConnectionBuilder()
-      .withUrl(signalRUrl)
-      .configureLogging(LogLevel.Information)
-      .withAutomaticReconnect()
-      .build();
-
-    newConnection.start()
-      .then(() => {
-        console.log('CartModal connected to SignalR cafeHub');
-      })
-      .catch((e) => {
-        console.error('CartModal failed to connect to SignalR hub:', e);
-      });
-
-    setConnection(newConnection);
-
-    // Fetch tables for Guid mapping
-    getTables()
-      .then(data => {
-        setTables(data);
-      })
-      .catch(err => {
-        console.error('Failed to load tables in CartModal:', err);
-      });
-
-    return () => {
-      newConnection.stop();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
     };
-  }, []);
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   const handleCheckout = async () => {
-    if (items.length === 0 || isSubmitting) return;
+    if (items.length === 0 || submittingRef.current || isSubmitting) return;
 
     // Pre-Dispatch Payload Validation:
     // Verify that every product with variants has an explicit valid productVariantId assigned
@@ -77,21 +67,13 @@ export default function CartModal({ isOpen, onClose, tableId }: CartModalProps) 
       }
     }
 
+    submittingRef.current = true;
     setIsSubmitting(true);
     
     try {
-      // Find the corresponding Guid for the table name or table ID
-      const matchedTable = tables.find(t => 
-        t.name === `میز ${activeTableId}` || 
-        t.name.endsWith(` ${activeTableId}`) || 
-        t.id === activeTableId
-      );
-      
-      const resolvedTableGuid = matchedTable ? matchedTable.id : null;
-
       // Construct backend request with variant references
       const orderPayload = {
-        tableId: resolvedTableGuid,
+        tableId: table.id,
         total: totalAmount(),
         status: 'pending',
         items: items.map(item => ({
@@ -105,27 +87,44 @@ export default function CartModal({ isOpen, onClose, tableId }: CartModalProps) 
         }))
       };
 
-      await createOrder(orderPayload);
+      const createdOrderId = await createOrder(orderPayload, {
+        idempotencyKey: idempotencyKeyRef.current,
+      });
 
-      // Notify backend about new order via SignalR
-      if (connection && connection.state === 'Connected') {
-        try {
-          await connection.invoke('NewOrder', activeTableId);
-        } catch (hubErr) {
-          console.error('Failed to broadcast NewOrder via SignalR:', hubErr);
-        }
+      // Notify backend about new order via shared lazy SignalR hub
+      try {
+        const hub = await getHub();
+        await hub.invoke('NewOrder', table.id);
+      } catch (hubErr) {
+        console.error('Failed to broadcast NewOrder via SignalR:', hubErr);
       }
 
-      toast.success('سفارش شما با موفقیت ثبت شد!');
+      idempotencyKeyRef.current = generateIdempotencyKey();
       clearCart();
-      onClose();
-    } catch (error: any) {
-      const message = error?.response?.data?.title
-        || error?.response?.data?.detail
-        || error?.message
-        || 'خطا در ثبت سفارش';
-      toast.error(message);
+      setSubmittedOrderId(createdOrderId ? String(createdOrderId) : 'confirmed');
+      toast.success('سفارش شما با موفقیت ثبت شد!');
+    } catch (error: unknown) {
+      if (isAxiosError(error)) {
+        if (!error.response) {
+          toast.error('ثبت سفارش ناموفق بود، دوباره تلاش کنید');
+        } else if (
+          error.response.status === 400 ||
+          error.response.status === 404 ||
+          error.response.status === 409
+        ) {
+          idempotencyKeyRef.current = generateIdempotencyKey();
+          toast.error('بعضی آیتم‌ها دیگر موجود نیستند');
+          void fetchMenu();
+        } else {
+          const data = error.response.data as { title?: string; detail?: string } | undefined;
+          const message = data?.detail || data?.title || 'ثبت سفارش ناموفق بود، دوباره تلاش کنید';
+          toast.error(message);
+        }
+      } else {
+        toast.error('ثبت سفارش ناموفق بود، دوباره تلاش کنید');
+      }
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -143,6 +142,9 @@ export default function CartModal({ isOpen, onClose, tableId }: CartModalProps) 
           />
           
           <motion.div 
+            role="dialog"
+            aria-modal="true"
+            aria-label="سبد خرید"
             initial={{ y: '100%', opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: '100%', opacity: 0 }}
@@ -154,15 +156,40 @@ export default function CartModal({ isOpen, onClose, tableId }: CartModalProps) 
 
             {/* Header */}
             <div className="p-5 border-b border-[#8fa8a4]/20 flex justify-between items-center bg-[#0a221b]">
-              <h2 className="text-xl font-bold text-cafe-text">سفارشات شما (میز {tableId || activeTableId})</h2>
-              <button onClick={onClose} className="p-2 bg-[#164237] text-cafe-item rounded-full active:scale-95 transition-transform">
+              <h2 className="text-xl font-bold text-cafe-text">سفارشات شما (میز {table.tableNumber})</h2>
+              <button type="button" aria-label="بستن سبد خرید" onClick={onClose} className="p-2 bg-[#164237] text-cafe-item rounded-full active:scale-95 transition-transform">
                 <X size={20} />
               </button>
             </div>
 
-            {/* Items List */}
+            {/* Items List / Success State */}
             <div className="p-5 flex-grow overflow-y-auto custom-scrollbar overscroll-contain">
-              {items.length === 0 ? (
+              {submittedOrderId ? (
+                <div className="flex flex-col items-center justify-center py-8 text-center">
+                  <div className="w-16 h-16 rounded-full bg-green-500/15 border border-green-400/30 flex items-center justify-center mb-4">
+                    <CheckCircle2 size={36} className="text-green-400" aria-hidden="true" />
+                  </div>
+                  <h3 className="text-lg font-bold text-cafe-text mb-2">
+                    سفارش شما با موفقیت ثبت شد!
+                  </h3>
+                  {submittedOrderId !== 'confirmed' && (
+                    <p className="text-xs text-[#8fa8a4] mb-3 font-mono" dir="ltr">
+                      #{submittedOrderId.slice(0, 8).toUpperCase()}
+                    </p>
+                  )}
+                  <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#164237] border border-cafe-accent/30 text-cafe-accent text-xs font-semibold mb-6">
+                    <Clock size={14} aria-hidden="true" />
+                    <span>در حال آماده‌سازی</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="w-full py-3 rounded-xl bg-cafe-text text-[#0f3229] font-bold text-sm active:scale-[0.98] transition-transform cursor-pointer"
+                  >
+                    بازگشت به منو
+                  </button>
+                </div>
+              ) : items.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-48 text-cafe-item">
                   <ShoppingBag size={48} className="opacity-40 mb-3" />
                   <p className="text-sm">سبد خرید شما خالی است</p>
@@ -184,6 +211,8 @@ export default function CartModal({ isOpen, onClose, tableId }: CartModalProps) 
                           </span>
                         </div>
                         <button 
+                          type="button"
+                          aria-label={`حذف ${item.name}`}
                           onClick={() => removeItem(item.cartItemId)}
                           className="text-red-400 p-2 hover:bg-red-400/10 rounded-full transition-colors active:scale-90"
                         >
@@ -204,6 +233,7 @@ export default function CartModal({ isOpen, onClose, tableId }: CartModalProps) 
                         <div className="flex items-center gap-2.5 bg-[#0a221b] rounded-full px-2 py-1 border border-[#8fa8a4]/20">
                           <button 
                             type="button"
+                            aria-label="کاهش تعداد"
                             onClick={() => updateQuantity(item.cartItemId, Math.max(1, item.quantity - 1))}
                             className="w-7 h-7 flex items-center justify-center text-cafe-item rounded-full active:scale-95"
                           >
@@ -212,6 +242,7 @@ export default function CartModal({ isOpen, onClose, tableId }: CartModalProps) 
                           <span className="text-cafe-text font-bold w-4 text-center text-sm">{item.quantity}</span>
                           <button 
                             type="button"
+                            aria-label="افزایش تعداد"
                             onClick={() => updateQuantity(item.cartItemId, item.quantity + 1)}
                             className="w-7 h-7 flex items-center justify-center text-cafe-item rounded-full active:scale-95"
                           >

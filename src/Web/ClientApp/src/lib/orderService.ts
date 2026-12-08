@@ -13,7 +13,7 @@ export interface OrderItemRequest {
   variantName?: string | null;
   unitPrice: number;
   quantity: number;
-  note?: string;
+  note?: string | null;
   extraIds?: string[];
   extras?: OrderItemExtraDto[];
 }
@@ -42,7 +42,7 @@ export interface OrderItemDto {
   variantName?: string | null;
   unitPrice: number;
   quantity: number;
-  note?: string;
+  note?: string | null;
   extraIds?: string[];
   extras?: OrderItemExtraDto[];
 }
@@ -75,8 +75,15 @@ export async function getOrders(status?: string): Promise<OrderDto[]> {
   return response.data;
 }
 
-export async function createOrder(data: CreateOrderRequest): Promise<string> {
-  const response = await api.post<string>('/Orders', data);
+export async function createOrder(
+  data: CreateOrderRequest,
+  options?: { idempotencyKey?: string }
+): Promise<string> {
+  const response = await api.post<string>('/Orders', data, {
+    headers: options?.idempotencyKey
+      ? { 'Idempotency-Key': options.idempotencyKey }
+      : undefined,
+  });
   return response.data;
 }
 

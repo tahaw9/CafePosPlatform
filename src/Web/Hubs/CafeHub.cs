@@ -1,6 +1,7 @@
 using CafePosBackend.Application.Cafe.Commands.RequestWaiter;
 using CafePosBackend.Application.Cafe.Commands.NewOrder;
 using CafePosBackend.Application.Common.Interfaces;
+using CafePosBackend.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 
@@ -32,9 +33,14 @@ public class CafeHub : Hub<ICafeHubClient>
             "Client connected. UserId: {UserId}, ConnectionId: {ConnectionId}",
             userId, connectionId);
 
-        // Add all authenticated admin/barista users to an "AdminDashboard" group
-        // so we can broadcast specifically to admin clients.
-        await Groups.AddToGroupAsync(connectionId, "AdminDashboard");
+        // Only add authenticated Administrator/Barista users to "AdminDashboard"
+        // so anonymous customer connections never receive admin broadcasts.
+        var user = Context.User;
+        if (user?.Identity?.IsAuthenticated == true &&
+            (user.IsInRole(Roles.Administrator) || user.IsInRole(Roles.Barista)))
+        {
+            await Groups.AddToGroupAsync(connectionId, "AdminDashboard");
+        }
 
         await base.OnConnectedAsync();
     }
@@ -48,7 +54,12 @@ public class CafeHub : Hub<ICafeHubClient>
             "Client disconnected. UserId: {UserId}, ConnectionId: {ConnectionId}, Error: {Error}",
             userId, connectionId, exception?.Message);
 
-        await Groups.RemoveFromGroupAsync(connectionId, "AdminDashboard");
+        var user = Context.User;
+        if (user?.Identity?.IsAuthenticated == true &&
+            (user.IsInRole(Roles.Administrator) || user.IsInRole(Roles.Barista)))
+        {
+            await Groups.RemoveFromGroupAsync(connectionId, "AdminDashboard");
+        }
 
         await base.OnDisconnectedAsync(exception);
     }
